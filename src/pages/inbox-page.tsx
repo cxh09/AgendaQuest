@@ -15,6 +15,7 @@ import { toast } from "sonner"
 
 import { useAgendaApi } from "@/api/api-context"
 import { PageEmpty, PageError, PageLoading } from "@/components/page-state"
+import { useDocumentTitle } from "@/hooks/use-document-title"
 import {
   Accordion,
   AccordionContent,
@@ -382,6 +383,7 @@ function RecordCard({
 }
 
 export default function InboxPage() {
+  useDocumentTitle("收集箱")
   const snapshot = useAgendaSnapshot()
   const { deleteRecord } = useAgendaActions()
   const [params, setParams] = useSearchParams()
@@ -444,7 +446,7 @@ export default function InboxPage() {
   return (
     <div className="py-3 md:p-6">
       <h1 className="sr-only">我的收集箱</h1>
-      <div className="mb-4 flex flex-col gap-3 px-4 md:px-0">
+      <div className="mb-4 flex flex-col gap-3 px-4 md:mx-auto md:max-w-5xl md:px-0">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <Tabs
             value={view}

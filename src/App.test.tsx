@@ -63,7 +63,7 @@ describe("application access flow", () => {
     expect(
       screen.queryByRole("tablist", { name: "主导航" })
     ).not.toBeInTheDocument()
-    expect(screen.getByRole("radio", { name: "浅色主题" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "浅色主题" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "退出登录" })).toBeInTheDocument()
     window.history.pushState({}, "", "/archive")
     window.dispatchEvent(new PopStateEvent("popstate"))

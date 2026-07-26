@@ -2,27 +2,32 @@ import type { AgendaApi } from "@/api/agenda-api"
 import { CloudAgendaApi } from "@/api/cloud-agenda-api"
 import { HttpClient } from "@/api/http-client"
 import { PreviewAgendaApi } from "@/api/preview-agenda-api"
+import { MOCK_DATASET } from "@/mocks/agenda.mock"
 
 type ApiRuntimeConfiguration =
   | {
       mode: "preview"
       apiBaseUrl: null
+      previewSeed: "mock" | null
       error: null
     }
   | {
       mode: "cloud"
       apiBaseUrl: string
+      previewSeed: null
       error: null
     }
   | {
       mode: null
       apiBaseUrl: null
+      previewSeed: null
       error: string
     }
 
 interface ApiEnvironment {
   dataMode?: string
   apiBaseUrl?: string
+  previewSeed?: string
 }
 
 function normalizeBaseUrl(value: string) {
@@ -32,14 +37,17 @@ function normalizeBaseUrl(value: string) {
 export function resolveApiRuntimeConfiguration({
   dataMode,
   apiBaseUrl,
+  previewSeed,
 }: ApiEnvironment): ApiRuntimeConfiguration {
   const mode = dataMode?.trim()
   const normalizedBaseUrl = apiBaseUrl ? normalizeBaseUrl(apiBaseUrl) : ""
+  const normalizedPreviewSeed = previewSeed?.trim() ?? ""
 
   if (mode !== "preview" && mode !== "cloud") {
     return {
       mode: null,
       apiBaseUrl: null,
+      previewSeed: null,
       error:
         "未正确配置 VITE_DATA_MODE。请明确设为 preview 或 cloud，应用不会自动选择数据来源。",
     }
@@ -50,18 +58,44 @@ export function resolveApiRuntimeConfiguration({
       return {
         mode: null,
         apiBaseUrl: null,
+        previewSeed: null,
         error:
           "VITE_DATA_MODE=preview 与 VITE_API_BASE_URL 同时存在，数据来源不明确。请移除云端地址或切换为 cloud。",
       }
     }
 
-    return { mode, apiBaseUrl: null, error: null }
+    if (normalizedPreviewSeed && normalizedPreviewSeed !== "mock") {
+      return {
+        mode: null,
+        apiBaseUrl: null,
+        previewSeed: null,
+        error: "VITE_PREVIEW_SEED 仅支持 mock，留空时使用空预览会话。",
+      }
+    }
+
+    return {
+      mode,
+      apiBaseUrl: null,
+      previewSeed: normalizedPreviewSeed === "mock" ? "mock" : null,
+      error: null,
+    }
+  }
+
+  if (normalizedPreviewSeed) {
+    return {
+      mode: null,
+      apiBaseUrl: null,
+      previewSeed: null,
+      error:
+        "VITE_PREVIEW_SEED 只能用于 preview 模式，请在 cloud 模式中移除该配置。",
+    }
   }
 
   if (!normalizedBaseUrl) {
     return {
       mode: null,
       apiBaseUrl: null,
+      previewSeed: null,
       error:
         "VITE_DATA_MODE=cloud 时必须配置 VITE_API_BASE_URL。应用不会回退到临时预览数据。",
     }
@@ -74,6 +108,7 @@ export function resolveApiRuntimeConfiguration({
     return {
       mode: null,
       apiBaseUrl: null,
+      previewSeed: null,
       error: "VITE_API_BASE_URL 必须是有效的 HTTP 或 HTTPS 地址。",
     }
   }
@@ -82,16 +117,23 @@ export function resolveApiRuntimeConfiguration({
     return {
       mode: null,
       apiBaseUrl: null,
+      previewSeed: null,
       error: "VITE_API_BASE_URL 必须是有效的 HTTP 或 HTTPS 地址。",
     }
   }
 
-  return { mode, apiBaseUrl: normalizedBaseUrl, error: null }
+  return {
+    mode,
+    apiBaseUrl: normalizedBaseUrl,
+    previewSeed: null,
+    error: null,
+  }
 }
 
 const apiConfiguration = resolveApiRuntimeConfiguration({
   dataMode: import.meta.env.VITE_DATA_MODE,
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL,
+  previewSeed: import.meta.env.VITE_PREVIEW_SEED,
 })
 
 export const apiConfigurationError = apiConfiguration.error
@@ -100,4 +142,6 @@ export const apiConfigurationError = apiConfiguration.error
 export const agendaApi: AgendaApi =
   apiConfiguration.mode === "cloud"
     ? new CloudAgendaApi(new HttpClient(apiConfiguration.apiBaseUrl))
-    : new PreviewAgendaApi()
+    : new PreviewAgendaApi(
+        apiConfiguration.previewSeed === "mock" ? MOCK_DATASET : undefined
+      )

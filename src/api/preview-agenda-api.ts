@@ -112,14 +112,36 @@ function createPreviewSnapshot(): AgendaSnapshot {
   }
 }
 
+export interface PreviewAgendaDataset {
+  session: Session
+  snapshot: AgendaSnapshot
+  agentPlans: AgentPlan[]
+  apiModels: ApiModelOption[]
+}
+
 export class PreviewAgendaApi implements AgendaApi {
   readonly mode = "preview" as const
   private activeSession: Session | null = null
-  private snapshot = createPreviewSnapshot()
+  private snapshot: AgendaSnapshot
+  private readonly dataset: PreviewAgendaDataset | null
   private readonly taskRequestIds = new Map<
     string,
     { taskId: string; fingerprint: string }
   >()
+
+  constructor(dataset?: PreviewAgendaDataset) {
+    this.dataset = dataset ? clone(dataset) : null
+    this.snapshot = this.createInitialSnapshot()
+  }
+
+  private createInitialSnapshot() {
+    return clone(this.dataset?.snapshot ?? createPreviewSnapshot())
+  }
+
+  private resetPreviewState() {
+    this.snapshot = this.createInitialSnapshot()
+    this.taskRequestIds.clear()
+  }
 
   subscribeToChanges(_onChange: (scope: "agenda" | "sync" | "all") => void) {
     void _onChange
@@ -147,16 +169,14 @@ export class PreviewAgendaApi implements AgendaApi {
   }
 
   async login() {
-    this.snapshot = createPreviewSnapshot()
-    this.taskRequestIds.clear()
-    this.activeSession = createPreviewSession()
+    this.resetPreviewState()
+    this.activeSession = clone(this.dataset?.session ?? createPreviewSession())
     return clone(this.activeSession)
   }
 
   async logout() {
     this.activeSession = null
-    this.snapshot = createPreviewSnapshot()
-    this.taskRequestIds.clear()
+    this.resetPreviewState()
   }
 
   async completeOnboarding(input: OnboardingSettings) {
@@ -465,22 +485,80 @@ export class PreviewAgendaApi implements AgendaApi {
       )
   }
 
-  async prepareAgentRun(_taskId: string): Promise<AgentPlan> {
+  async prepareAgentRun(taskId: string): Promise<AgentPlan> {
     this.requireSession()
-    void _taskId
-    throw new Error("预览模式未连接 Agent 运行时，无法发起执行。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接 Agent 运行时，无法发起执行。")
+    }
+    this.findTask(taskId)
+    const plan = this.dataset.agentPlans.find(
+      (candidate) => candidate.taskId === taskId
+    )
+    if (!plan) {
+      throw new Error("当前预览任务没有可用的 Mock Agent 计划。")
+    }
+    return clone(plan)
   }
 
-  async authorizeAgentRun(_input: AuthorizeAgentRunInput): Promise<AgentRun> {
+  async authorizeAgentRun(input: AuthorizeAgentRunInput): Promise<AgentRun> {
     this.requireSession()
-    void _input
-    throw new Error("预览模式未连接 Agent 运行时，无法授权执行。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接 Agent 运行时，无法授权执行。")
+    }
+    const plan = this.dataset.agentPlans.find(
+      (candidate) => candidate.id === input.planId
+    )
+    if (!plan || plan.confirmationId !== input.confirmationId) {
+      throw new Error("Mock Agent 授权已失效，请重新生成计划。")
+    }
+    if (!plan.permissionOptions.includes(input.permissionScope)) {
+      throw new Error("该 Mock Agent 计划不支持所选授权范围。")
+    }
+
+    const actions =
+      input.permissionScope === "current-step"
+        ? plan.actions.slice(0, 1)
+        : plan.actions
+    if (
+      plan.risk === "high" &&
+      !actions.every((action) => input.confirmedActionIds.includes(action.id))
+    ) {
+      throw new Error("高风险 Mock Agent 计划需要逐项确认全部动作。")
+    }
+
+    const createdAt = new Date().toISOString()
+    const run: AgentRun = {
+      id: makeId("agent-run"),
+      taskId: plan.taskId,
+      risk: plan.risk,
+      status: "queued",
+      actions: actions.map((action) => ({
+        ...clone(action),
+        status: "pending",
+      })),
+      logs: [{ at: createdAt, message: "Mock Agent 授权已记录。" }],
+      permissionScope: input.permissionScope,
+    }
+    this.snapshot.agentRuns.unshift(run)
+    return clone(run)
   }
 
-  async cancelAgentRun(_runId: string) {
+  async cancelAgentRun(runId: string) {
     this.requireSession()
-    void _runId
-    throw new Error("预览模式未连接 Agent 运行时，无法取消执行。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接 Agent 运行时，无法取消执行。")
+    }
+    const run = this.snapshot.agentRuns.find(
+      (candidate) => candidate.id === runId
+    )
+    if (!run) throw new Error("未找到 Mock Agent 运行记录。")
+    if (["completed", "failed", "cancelled"].includes(run.status)) {
+      throw new Error("该 Mock Agent 运行已结束，无法取消。")
+    }
+    const cancelledAt = new Date().toISOString()
+    run.status = "cancelled"
+    run.completedAt = cancelledAt
+    run.logs.push({ at: cancelledAt, message: "Mock Agent 运行已取消。" })
   }
 
   async updateReminderSettings(input: ReminderSettings) {
@@ -499,8 +577,15 @@ export class PreviewAgendaApi implements AgendaApi {
     input: ApiSettings & { apiKey?: string }
   ): Promise<ApiSettings> {
     this.requireSession()
-    void input
-    throw new Error("预览模式未连接云端密钥服务，无法保存 API 设置。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接云端密钥服务，无法保存 API 设置。")
+    }
+    this.snapshot.apiSettings = {
+      endpoint: input.endpoint,
+      model: input.model,
+      apiKeyConfigured: input.apiKeyConfigured || Boolean(input.apiKey),
+    }
+    return clone(this.snapshot.apiSettings)
   }
 
   async discoverApiModels(
@@ -508,7 +593,10 @@ export class PreviewAgendaApi implements AgendaApi {
   ): Promise<ApiModelOption[]> {
     this.requireSession()
     void input
-    throw new Error("预览模式未连接云端模型服务，无法读取模型列表。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接云端模型服务，无法读取模型列表。")
+    }
+    return clone(this.dataset.apiModels)
   }
 
   async updateRetentionPolicy(input: UpdateRetentionPolicyInput) {
@@ -522,14 +610,29 @@ export class PreviewAgendaApi implements AgendaApi {
 
   async updateMemory(input: UpdateMemoryInput): Promise<MemoryItem> {
     this.requireSession()
-    void input
-    throw new Error("预览模式未连接长期记忆服务，无法修改记忆。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接长期记忆服务，无法修改记忆。")
+    }
+    const memory = this.snapshot.memories.find(
+      (candidate) => candidate.id === input.id && candidate.status === "active"
+    )
+    if (!memory) throw new Error("未找到可修改的 Mock 记忆。")
+    memory.content = input.content
+    memory.updatedAt = new Date().toISOString()
+    return clone(memory)
   }
 
   async deleteMemory(memoryId: string) {
     this.requireSession()
-    void memoryId
-    throw new Error("预览模式未连接长期记忆服务，无法删除记忆。")
+    if (!this.dataset) {
+      throw new Error("预览模式未连接长期记忆服务，无法删除记忆。")
+    }
+    const memory = this.snapshot.memories.find(
+      (candidate) => candidate.id === memoryId && candidate.status === "active"
+    )
+    if (!memory) throw new Error("未找到可删除的 Mock 记忆。")
+    memory.status = "deleted"
+    memory.updatedAt = new Date().toISOString()
   }
 
   async getSyncStatus(): Promise<SyncStatus> {

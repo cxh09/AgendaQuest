@@ -18,6 +18,7 @@ import { toast } from "sonner"
 
 import { useAgendaApi } from "@/api/api-context"
 import { PageEmpty, PageError, PageLoading } from "@/components/page-state"
+import { useDocumentTitle } from "@/hooks/use-document-title"
 import {
   Accordion,
   AccordionContent,
@@ -453,6 +454,7 @@ function TaskCard({
 }
 
 export default function ActionPage() {
+  useDocumentTitle("行动台")
   const api = useAgendaApi()
   const snapshot = useAgendaSnapshot()
   const actions = useAgendaActions()
@@ -599,7 +601,7 @@ export default function ActionPage() {
   return (
     <div className="py-3 md:p-6">
       <h1 className="sr-only">行动台</h1>
-      <div className="mb-4 flex flex-col gap-3 px-4 md:px-0 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mb-4 flex flex-col gap-3 px-4 md:mx-auto md:max-w-5xl md:px-0 lg:flex-row lg:items-center lg:justify-between">
         <Tabs
           value={view}
           onValueChange={(value) => updateParam("view", value)}

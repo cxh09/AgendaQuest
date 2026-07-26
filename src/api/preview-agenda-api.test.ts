@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { PreviewAgendaApi } from "@/api/preview-agenda-api"
 import type { AgendaSnapshot } from "@/lib/types"
+import { MOCK_DATASET } from "@/mocks/agenda.mock"
 
 async function createRecord(
   api: PreviewAgendaApi,
@@ -43,6 +44,56 @@ describe("PreviewAgendaApi", () => {
     expect(
       snapshot.capabilities.every((item) => item.state === "unavailable")
     ).toBe(true)
+  })
+
+  it("loads and resets the explicit mock dataset", async () => {
+    const api = new PreviewAgendaApi(MOCK_DATASET)
+
+    const session = await api.login()
+    const snapshot = await api.getSnapshot()
+
+    expect(session.user).toEqual(MOCK_DATASET.session.user)
+    expect(snapshot.records).toHaveLength(MOCK_DATASET.snapshot.records.length)
+    expect(snapshot.tasks).toHaveLength(MOCK_DATASET.snapshot.tasks.length)
+    expect(snapshot.records[0]?.id).toBe(MOCK_DATASET.snapshot.records[0]?.id)
+
+    await api.archiveRecord(snapshot.records[0]!.id)
+    await api.logout()
+    await api.login()
+
+    const resetSnapshot = await api.getSnapshot()
+    expect(resetSnapshot.records[0]?.status).toBe(
+      MOCK_DATASET.snapshot.records[0]?.status
+    )
+  })
+
+  it("supports fixture-backed preview operations in mock mode", async () => {
+    const api = new PreviewAgendaApi(MOCK_DATASET)
+    await api.login()
+
+    const models = await api.discoverApiModels({ endpoint: "mock://models" })
+    const plan = await api.prepareAgentRun("task-design-review")
+    const run = await api.authorizeAgentRun({
+      planId: plan.id,
+      confirmationId: plan.confirmationId,
+      permissionScope: "current-task",
+      confirmedActionIds: [],
+    })
+    const updatedMemory = await api.updateMemory({
+      id: "memory-focus-mornings",
+      content: "更新后的 Mock 记忆",
+    })
+
+    expect(models).toEqual(MOCK_DATASET.apiModels)
+    expect(run.taskId).toBe("task-design-review")
+    expect(run.status).toBe("queued")
+    expect(updatedMemory.content).toBe("更新后的 Mock 记忆")
+
+    await api.cancelAgentRun(run.id)
+    const cancelledRun = (await api.getSnapshot()).agentRuns.find(
+      (candidate) => candidate.id === run.id
+    )
+    expect(cancelledRun?.status).toBe("cancelled")
   })
 
   it("isolates data across logout, login, and API instances", async () => {

@@ -23,6 +23,7 @@ describe("API runtime configuration", () => {
     expect(resolveApiRuntimeConfiguration({ dataMode: "preview" })).toEqual({
       mode: "preview",
       apiBaseUrl: null,
+      previewSeed: null,
       error: null,
     })
 
@@ -34,6 +35,41 @@ describe("API runtime configuration", () => {
     ).toMatchObject({
       mode: null,
       error: expect.stringContaining("数据来源不明确"),
+    })
+  })
+
+  it("loads the mock seed only when preview mode opts in", () => {
+    expect(
+      resolveApiRuntimeConfiguration({
+        dataMode: "preview",
+        previewSeed: " mock ",
+      })
+    ).toEqual({
+      mode: "preview",
+      apiBaseUrl: null,
+      previewSeed: "mock",
+      error: null,
+    })
+
+    expect(
+      resolveApiRuntimeConfiguration({
+        dataMode: "preview",
+        previewSeed: "sample",
+      })
+    ).toMatchObject({
+      mode: null,
+      error: expect.stringContaining("VITE_PREVIEW_SEED"),
+    })
+
+    expect(
+      resolveApiRuntimeConfiguration({
+        dataMode: "cloud",
+        apiBaseUrl: "https://api.example.com",
+        previewSeed: "mock",
+      })
+    ).toMatchObject({
+      mode: null,
+      error: expect.stringContaining("preview 模式"),
     })
   })
 
@@ -65,6 +101,7 @@ describe("API runtime configuration", () => {
     ).toEqual({
       mode: "cloud",
       apiBaseUrl: "https://api.example.com/v1",
+      previewSeed: null,
       error: null,
     })
   })
